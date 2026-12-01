@@ -45,15 +45,17 @@ void OrderBook<Book>::statusUpdate(const observer::ListenerStatusEvent& event) {
         case observer::ListenerStatus::Connected:
             LOG_INFO(orderbookLogger(), "Binance listener connected");
             break;
-        case observer::ListenerStatus::Disconnected:
-            LOG_WARNING(orderbookLogger(), "Binance listener disconnected");
-            events_q.push(StreamLost{});
-            break;
         case observer::ListenerStatus::Stopped:
             LOG_INFO(orderbookLogger(), "Binance listener stopped");
             break;
         case observer::ListenerStatus::Error:
-            LOG_ERROR(orderbookLogger(), "Binance listener reported an error");
+        case observer::ListenerStatus::Reconnecting:
+            LOG_ERROR(orderbookLogger(), "listener reported an error: {}",
+                      event.error->description());
+            events_q.push(StreamLost{});
+            break;
+        case observer::ListenerStatus::Degraded:
+        case observer::ListenerStatus::Connecting:
             break;
     }
 }

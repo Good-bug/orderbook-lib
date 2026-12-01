@@ -100,7 +100,6 @@ struct DepthSnapshot {
     std::vector<Level> asks;
 };
 
-
 /**
  * @brief Incremental order book update for a symbol.
  *
@@ -135,6 +134,30 @@ enum class ParseError : std::uint8_t {
     BadSeq,
     WrongEvent,
 };
+
+/**
+ * @brief Converts a parse error to a human-readable description.
+ *
+ * @param e Error code to describe.
+ * @return Short, lowercase description of the error.
+ */
+[[nodiscard]] constexpr std::string_view toText(domain::ParseError e) noexcept {
+    switch (e) {
+        case domain::ParseError::BadFormat:
+            return "bad number format";
+        case domain::ParseError::Overflow:
+            return "value overflow";
+        case domain::ParseError::PrecisionLoss:
+            return "precision loss";
+        case domain::ParseError::NonPositivePrice:
+            return "non-positive price";
+        case domain::ParseError::BadSeq:
+            return "bad sequence id";
+        case domain::ParseError::WrongEvent:
+            return "unexpected event type";
+    }
+    return "unknown parse error";
+}
 
 /**
  * @brief Converts a @c ParseError to a short string label.

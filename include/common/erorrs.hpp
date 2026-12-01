@@ -1,6 +1,12 @@
 #pragma once
+#include <algorithm>
+#include <array>
+#include <boost/beast/core/error.hpp>
+#include <concepts>
+#include <cstdint>
 #include <format>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 /// Defines the interface required by fixed-size, trivially copyable error
@@ -140,9 +146,42 @@ enum class ListenerCode : std::uint16_t {
     /// The heartbeat ping timed out.
     PingTimeout = 4005,
     /// A WebSocket frame contains malformed JSON.
-    InvalidJsonFrame = 4006
+    InvalidJsonFrame = 4006,
+    /// A transport failure occurred while reading from or writing to the
+    /// socket.
+    TransportError = 4007,
+    /// A parsed exchange message could not be converted to a domain value.
+    ConvertFailed = 4008,
+    /// The exchange returned an error that could not be mapped to a known code.
+    ExchangeError = 4009,
+    /// The listener could not resolve the remote host.
+    ResolveFailed = 4010,
+    /// The listener could not establish a TCP connection.
+    ConnectFailed = 4011,
+    /// The TLS connection or certificate verification failed.
+    TlsFailed = 4012,
+    /// The server rejected the WebSocket upgrade request.
+    HandshakeRejected = 4013,
     /** @} */
 };
+
+/// Returns whether a listener should retry after an error with this code.
+inline constexpr bool isRetryable(ListenerCode c) noexcept {
+    switch (c) {
+        case ListenerCode::TlsFailed:  // the certificate is invalid: retrying
+                                       // is useless and unsafe
+        case ListenerCode::AuthRequired:
+        case ListenerCode::InvalidToken:
+        case ListenerCode::ProtocolError:
+        case ListenerCode::UnsupportedData:
+        case ListenerCode::InvalidPayload:
+        case ListenerCode::PolicyViolation:
+        case ListenerCode::MessageTooBig:
+            return false;
+        default:
+            return true;
+    }
+}
 
 /// Represents a WebSocket protocol or application error.
 struct WsError : ErrorPayload<128> {
@@ -189,7 +228,6 @@ struct WsError : ErrorPayload<128> {
                 return "Service is restarting";
             case ListenerCode::TryAgainLater:
                 return "Temporary overload, try again later";
-
             case ListenerCode::AuthRequired:
                 return "Authentication required";
             case ListenerCode::InvalidToken:
@@ -202,6 +240,21 @@ struct WsError : ErrorPayload<128> {
                 return "Heartbeat ping timeout";
             case ListenerCode::InvalidJsonFrame:
                 return "Malformed JSON in frame";
+            case ListenerCode::TransportError:
+                return "WebSocket transport error";
+            case ListenerCode::ConvertFailed:
+                return "Message conversion failed";
+            case ListenerCode::ExchangeError:
+                return "Unmapped exchange error";
+            case ListenerCode::ResolveFailed:
+                return "Host resolution failed";
+            case ListenerCode::ConnectFailed:
+                return "Connection failed";
+            case ListenerCode::TlsFailed:
+                return "TLS error";
+            case ListenerCode::HandshakeRejected:
+                return "WebSocket handshake rejected";
+
             default:
                 return "Unknown WebSocket error";
         }
@@ -211,6 +264,32 @@ struct WsError : ErrorPayload<128> {
 /// Provides std::format support for @ref WsError.
 template <>
 struct std::formatter<WsError> : BaseErrorFormatter<WsError> {};
+
+/// Formats details into a fixed-size buffer and returns a WebSocket error.
+/// Details longer than the buffer are truncated.
+/// @param code Error code to associate with the formatted details.
+/// @param fmt Compile-time checked format string.
+/// @param args Values used to format the details.
+/// @return A WebSocket error containing the code and formatted details.
+template <typename... Args>
+inline WsError formatError(ListenerCode code, std::format_string<Args...> fmt,
+                           Args&&... args) {
+    std::array<char, 128> buf{};
+    const auto r = std::format_to_n(buf.data(), buf.size() - 1, fmt,
+                                    std::forward<Args>(args)...);
+    return WsError{code, std::string_view{buf.data(), static_cast<std::size_t>(
+                                                          r.out - buf.data())}};
+}
+
+/// Adds the operation stage and system error message to a WebSocket error.
+/// @param code Error code to associate with the failure.
+/// @param stage Operation that failed, such as "resolve" or "connect".
+/// @param ec Error returned by Boost.Beast or Boost.Asio.
+/// @return A WebSocket error containing the stage and system error details.
+inline WsError makeError(ListenerCode code, std::string_view stage,
+                         const boost::beast::error_code& ec) {
+    return formatError(code, "{}: {} ({})", stage, ec.message(), ec.value());
+}
 
 static_assert(FastError<WsError>);
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <boost/asio.hpp>
 #include <boost/asio/ssl.hpp>
 #include <boost/beast/core.hpp>
@@ -7,7 +8,9 @@
 #include <boost/beast/websocket.hpp>
 #include <boost/beast/websocket/ssl.hpp>
 #include <cstdint>
+#include <expected>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -25,12 +28,16 @@ namespace ob::observer {
 
 /// Represents the current lifecycle or connection state of a listener.
 enum class ListenerStatus : std::uint8_t {
+    Connecting,
     Connected,
-    Disconnected,
+    Reconnecting,
     Running,
     Stopped,
-    Error
+    Error,
+    Degraded
 };
+
+using Status = std::expected<void, WsError>;
 
 /// Describes a listener status change and an optional associated error.
 struct ListenerStatusEvent {
@@ -65,17 +72,15 @@ class BinanceListenerService {
     BinanceListenerService(std::string host, std::string port,
                            std::string target_path);
 
-    /// Initializes the listener.
-    void init();
-    /// Starts the receive loop.
-    void snifer();
     /// Runs the I/O processing loop.
     void run();
     /// Stops the listener.
     void stop();
 
     /// Returns true while the WebSocket is open.
-    bool isRunning() const { return ws_ && ws_->is_open(); }
+    [[nodiscard]] bool isRunning() const noexcept {
+        return ws_open_.load(std::memory_order_acquire);
+    }
 
     /// Registers an observer.
     void subscribe(DepthUpdateObserver* observer);
@@ -83,9 +88,29 @@ class BinanceListenerService {
     void unsubscribe(DepthUpdateObserver* observer);
 
    private:
+    enum class SessionEnd : std::uint8_t { Stopped, Retry, Continue, Fatal };
+
+    /// Initializes the listener.
+    std::expected<void, WsError> init(const std::stop_token& st);
+
+    Status configureTls();
+    Status connectTcp(const std::stop_token& st);
+    Status tlsHandshake(const std::stop_token& st);
+    Status wsHandshake(const std::stop_token& st);
+    Status fail(const WsError& e);
+
+    void closeSocket();
+    void cancelActive();
+
+    /// Starts the receive loop.
+    SessionEnd snifer(const std::stop_token& st);
+    SessionEnd classify(const beast::error_code& ec, const std::stop_token& st);
+
     void notifyObservers(const domain::DepthUpdate& update);
     void notifyObservers(const ListenerStatusEvent& status);
 
+    // TODO: maybe add events, when have error what is not required to update
+    // status of listener
     void updateStatus(ListenerStatus update);
     void updateStatus(ListenerStatus update, const WsError& error);
 
@@ -93,15 +118,20 @@ class BinanceListenerService {
 
     std::vector<DepthUpdateObserver*> observers_;
 
+    std::stop_source stop_;
+
     std::string const host_;
     std::string const port_;
     std::unordered_map<std::string, unsigned int> target_;
     std::string target_path_;
 
-    ListenerStatus status_{ListenerStatus::Stopped};
+    std::atomic<ListenerStatus> status_{ListenerStatus::Stopped};
+    std::atomic<bool> ws_open_{false};
 
+    // Accessed exclusively on the run() / ioc_ thread.
     net::io_context ioc_;
     ssl::context ctx_{ssl::context::tls_client};
+    tcp::resolver resolver_{ioc_};
     std::optional<websocket::stream<beast::ssl_stream<beast::tcp_stream>>> ws_;
 };
 };  // namespace ob::observer

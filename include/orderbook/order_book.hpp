@@ -84,17 +84,19 @@ class OrderBook : public observer::DepthUpdateObserver {
     BookSynchronizer<Book> sync_;
 
     bool snapshot_inflight_{false};
+    // TODO: bearlly used
     std::atomic<OrderBookStatus> status = OrderBookStatus::Stop;
 
     // TODO: upgrade to lock free
     std::atomic<std::shared_ptr<const BookView>> view_;
 
+    // DOTO: is not used
     std::mutex snapshot_m_;
     std::atomic<bool> snapshot_busy_{false};
 
     EventQueue<Event> events_q;
-    std::jthread worker_;
     std::jthread snapshot_thread_;
+    std::jthread worker_;
 };
 
 }  // namespace ob::orderbook

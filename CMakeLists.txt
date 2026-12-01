@@ -45,6 +45,7 @@ if(TARGET Boost::asio)
 endif()
 
 target_compile_options(orderbook_lib PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_definitions(orderbook_lib PRIVATE BOOST_ASIO_NO_DEPRECATED)
 
 # Unit testing
 include(CTest)
@@ -53,6 +54,7 @@ if(BUILD_TESTING)
     if(TARGET Catch2::Catch2WithMain)
         add_executable(orderbook_tests
             tests/binance_convert_test.cpp
+            tests/binance_listener_service_test.cpp
             tests/naive_book_test.cpp
             tests/book_synchronizer_test.cpp
         )
